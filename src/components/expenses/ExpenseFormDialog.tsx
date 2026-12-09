@@ -52,9 +52,10 @@ import { useActiveExpenseTypes, ExpenseType } from '@/hooks/useExpenseTypes';
 import { groupBySector } from '@/lib/categoryGroups';
 import { useExpensePolicy, useActiveCostCenters, useActiveProjects } from '@/hooks/usePolicy';
 import { useDashboardContext, useCreateExpenseInReport, useReportForDate, cycleForDate, CurrentReport, DEFAULT_CYCLE_CUTOFF_DAY } from '@/hooks/useCurrentReport';
-import { PAYMENT_METHOD_LABELS, formatCurrency, parseAmountToCents, parseDecimalBR, amountFieldError, endOfToday, minExpenseDate, formatAmountInput, MAX_EXPENSE_AGE_DAYS } from '@/lib/constants';
+import { PAYMENT_METHOD_LABELS, formatCurrency, parseAmountToCents, parseDecimalBR, amountFieldError, endOfToday, minExpenseDate, formatAmountInput, MAX_EXPENSE_AGE_DAYS, marmitaNote, marmitaNoteLine, parseMarmitaDays, withMarmitaNote } from '@/lib/constants';
 import { useFoodCapAmount } from '@/hooks/useFoodCapAmount';
 import { FoodCapHint } from './FoodCapHint';
+import { MarmitaFields } from './MarmitaFields';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { ReceiptUpload } from './ReceiptUpload';
 import { ReceiptValidation } from './ReceiptValidation';
@@ -135,10 +136,8 @@ export function ExpenseFormDialog({
           is_event: z.boolean(),
           by_km: z.boolean(),
           distance_km: z.string().optional(),
-          food_days: z
-            .string()
-            .optional()
-            .refine((v) => !v || (/^\d+$/.test(v) && +v >= 1 && +v <= 31), 'Informe de 1 a 31 dias'),
+          marmita: z.boolean(),
+          food_days: z.string().optional(),
           notes: z.string().optional(),
           cost_center_id: z.string().optional(),
           project_id: policy?.require_project
@@ -147,17 +146,21 @@ export function ExpenseFormDialog({
         })
         // Exceção de evento (libera o teto diário) exige justificativa escrita.
         .superRefine((val, ctx) => {
-          // Descrição só é exigida onde o aprovador precisa de contexto: nota de
-          // alimentação que cobre vários dias e reembolso de deslocamento por km.
+          // Descrição só é exigida onde o aprovador precisa de contexto: reembolso de
+          // deslocamento por km. Nota de marmitas leva a conta nas observações.
           const kind = categories?.find((c) => c.id === val.category_id)?.kind;
-          const multiDayFood = kind === 'food' && !val.is_event && Number(val.food_days || 1) > 1;
-          if ((multiDayFood || val.by_km) && val.description.trim().length < 3) {
+          if (kind === 'food' && !val.is_event && val.marmita && !parseMarmitaDays(val.food_days ?? '')) {
+            ctx.addIssue({
+              path: ['food_days'],
+              code: z.ZodIssueCode.custom,
+              message: 'Informe de 2 a 31 dias',
+            });
+          }
+          if (val.by_km && val.description.trim().length < 3) {
             ctx.addIssue({
               path: ['description'],
               code: z.ZodIssueCode.custom,
-              message: multiDayFood
-                ? 'Descreva as refeições (ex.: 20 marmitas do mês).'
-                : 'Descreva o deslocamento (origem, destino e motivo).',
+              message: 'Descreva o deslocamento (origem, destino e motivo).',
             });
           }
           if (val.is_event && (!val.notes || val.notes.trim().length < 3)) {
@@ -185,7 +188,8 @@ export function ExpenseFormDialog({
       is_event: false,
       by_km: false,
       distance_km: '',
-      food_days: '1',
+      marmita: false,
+      food_days: '',
       notes: '',
       cost_center_id: '',
       project_id: '',
@@ -202,8 +206,9 @@ export function ExpenseFormDialog({
   const isTransport = selectedCategory?.kind === 'transport';
   const isFood = selectedCategory?.kind === 'food';
   const watchedFoodDays = form.watch('food_days');
-  const descriptionRequired =
-    form.watch('by_km') || (isFood && !form.watch('is_event') && Number(watchedFoodDays || 1) > 1);
+  const isMarmita = isFood && !watchedIsEvent && form.watch('marmita');
+  const foodDaysNum = isMarmita ? parseMarmitaDays(watchedFoodDays ?? '') ?? 1 : 1;
+  const descriptionRequired = form.watch('by_km');
   const kmRateCents = policy?.km_rate_cents ?? 120;
 
   // Alimentação (sem evento): o campo Valor é o lançado, até dias × teto diário;
@@ -211,7 +216,7 @@ export function ExpenseFormDialog({
   const foodCap = useFoodCapAmount({
     active: isFood && !watchedIsEvent,
     dailyLimitCents: foodDailyLimit,
-    days: Math.min(31, Math.max(1, parseInt(watchedFoodDays || '1', 10) || 1)),
+    days: foodDaysNum,
     setAmount: (v) => form.setValue('amount', v, { shouldValidate: true }),
   });
   const { reset: resetFoodCap, referenceCents } = foodCap;
@@ -269,7 +274,8 @@ export function ExpenseFormDialog({
         is_event: expense.is_event ?? false,
         by_km: expense.distance_km != null,
         distance_km: expense.distance_km != null ? String(expense.distance_km) : '',
-        food_days: String(expense.food_days ?? 1),
+        marmita: (expense.food_days ?? 1) > 1,
+        food_days: (expense.food_days ?? 1) > 1 ? String(expense.food_days) : '',
         notes: expense.notes || '',
         cost_center_id: expense.cost_center_id || '',
         project_id: expense.project_id || '',
@@ -289,7 +295,8 @@ export function ExpenseFormDialog({
         is_event: false,
         by_km: false,
         distance_km: '',
-        food_days: '1',
+        marmita: false,
+        food_days: '',
         notes: '',
         cost_center_id: '',
         project_id: '',
@@ -504,11 +511,27 @@ export function ExpenseFormDialog({
         parseAmountToCents(data.amount)
       );
 
+      // Nota de marmitas: a conta (total ÷ dias trabalhados) vai nas observações. Na
+      // edição sem nota nova e sem mudar os dias, a linha já gravada (com o total da
+      // nota) fica como está: o campo Valor ali é o lançado, não a nota.
+      const keepMarmitaLine =
+        isEditing && foodCap.noteCents == null && (expense?.food_days ?? 1) === foodDaysNum && !!marmitaNoteLine(data.notes);
+      const notes = !isMarmita
+        ? withMarmitaNote(data.notes, null)
+        : keepMarmitaLine
+          ? data.notes ?? ''
+          : withMarmitaNote(
+              data.notes,
+              marmitaNote(foodCap.noteCents ?? amountCents, foodDaysNum, foodDailyLimit),
+            );
+
       const payload = {
         date: format(data.date, 'yyyy-MM-dd'),
         description:
           data.description.trim() ||
-          `${selectedCategory?.name ?? 'Despesa'} ${format(data.date, 'dd/MM')}`,
+          (isMarmita
+            ? `Marmitas (${foodDaysNum} dias trabalhados)`
+            : `${selectedCategory?.name ?? 'Despesa'} ${format(data.date, 'dd/MM')}`),
         category_id: data.category_id || null,
         amount_cents: amountCents,
         payment_method: data.payment_method,
@@ -518,10 +541,10 @@ export function ExpenseFormDialog({
           data.by_km && data.distance_km
             ? parseKm(data.distance_km)
             : null,
-        notes: data.notes || null,
+        notes: notes || null,
         cost_center_id: data.cost_center_id || null,
         project_id: data.project_id || null,
-        food_days: isFood && !data.is_event ? Number(data.food_days || 1) : 1,
+        food_days: foodDaysNum,
         receipt_hash: receiptFile ? await receiptHash(receiptFile) : undefined,
       };
 
@@ -709,7 +732,7 @@ export function ExpenseFormDialog({
                     descriptionRequired
                       ? watchedByKm
                         ? 'Ex: Escritório → cliente Zaffari, reunião de fechamento'
-                        : 'Ex: 20 marmitas do mês'
+                        : ''
                       : 'Ex: Almoço com cliente'
                   }
                   {...field}
@@ -957,31 +980,19 @@ export function ExpenseFormDialog({
         </div>
 
         {isFood && !watchedIsEvent && (
-          <FormField
-            control={form.control}
-            name="food_days"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Dias cobertos por esta nota</FormLabel>
-                <FormControl>
-                  <Input
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={31}
-                    className="h-11 w-28"
-                    disabled={isReadOnly}
-                    {...field}
-                  />
-                </FormControl>
-                <p className="text-xs text-muted-foreground">
-                  1 = refeição do dia (reembolso até {formatCurrency(foodDailyLimit)}). Marmitas ou compra
-                  para vários dias: informe quantos dias a nota cobre — o teto vira dias ×{' '}
-                  {formatCurrency(foodDailyLimit)}, limitado aos dias úteis do mês.
-                </p>
-                <FormMessage />
-              </FormItem>
-            )}
+          <MarmitaFields
+            id="form-marmita"
+            checked={form.watch('marmita')}
+            onCheckedChange={(v) => {
+              form.setValue('marmita', v);
+              if (!v) form.setValue('food_days', '', { shouldValidate: true });
+            }}
+            days={watchedFoodDays ?? ''}
+            onDaysChange={(v) => form.setValue('food_days', v, { shouldValidate: form.formState.isSubmitted })}
+            noteCents={foodCap.noteCents ?? (parseAmountToCents(watchedAmount || '') || null)}
+            dailyLimitCents={foodDailyLimit}
+            disabled={isReadOnly}
+            error={form.formState.errors.food_days?.message}
           />
         )}
 

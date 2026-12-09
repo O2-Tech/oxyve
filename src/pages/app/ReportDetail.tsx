@@ -24,7 +24,7 @@ import { useReviewExpense } from '@/hooks/useReviewExpense';
 import { useExpensePolicy } from '@/hooks/usePolicy';
 import { buildRejectionDraft } from '@/components/reports/reportRules';
 import { useAuth } from '@/contexts/AuthContext';
-import { formatCurrency, formatDate } from '@/lib/constants';
+import { formatCurrency, formatDate, marmitaNoteLine } from '@/lib/constants';
 import { POSSIBLE_DUPLICATE_LABEL, possibleDuplicateHint } from '@/lib/possibleDuplicate';
 import { RECEIPT_DATE_MISMATCH_LABEL, receiptDateDiffers, receiptDateHint } from '@/lib/receiptDate';
 import { PaymentDetails } from '@/components/payments/PaymentDetails';
@@ -120,6 +120,8 @@ interface Row {
   /** Revisão mais recente do gestor reprovou o item: sai do reembolso. */
   rejected: boolean;
   foodDays: number;
+  /** Observação da nota de marmitas (total ÷ dias trabalhados), se houver. */
+  marmitaNote: string | null;
   outOfPolicy: boolean;
   outReason: string | null;
   latePending: boolean;
@@ -217,6 +219,7 @@ export default function ReportDetail() {
           capped,
           rejected,
           foodDays: rule?.food_days ?? 1,
+          marmitaNote: marmitaNoteLine(rule?.notes),
           outOfPolicy,
           outReason,
           latePending: rule?.late_decision === 'pending',
@@ -1280,7 +1283,8 @@ function PolicyBadges({
   className?: string;
 }) {
   const showCap = row.capped && !row.notReimbursable;
-  if (!row.outReason && !row.latePending && !showCap && !row.possibleDuplicate && !row.receiptDateHint) return null;
+  if (!row.outReason && !row.latePending && !showCap && !row.possibleDuplicate && !row.receiptDateHint && !row.marmitaNote)
+    return null;
   const teto = foodDailyLimit != null ? `é ${formatCurrency(foodDailyLimit)} por dia` : 'é diário';
   const capTip = `O teto de alimentação ${teto}${row.foodDays > 1 ? ` (× ${row.foodDays} dias)` : ''}. A nota foi de ${formatCurrency(row.amount)}; o reembolso é de ${formatCurrency(row.covered)}.`;
   return (
@@ -1328,6 +1332,12 @@ function PolicyBadges({
           </TooltipTrigger>
           <TooltipContent className="max-w-xs">{capTip}</TooltipContent>
         </Tooltip>
+      )}
+      {row.marmitaNote && (
+        <Badge variant="secondary" className={cn('max-w-full gap-1 text-left text-xs font-normal', WRAP)} data-testid="marmita-note">
+          <Info className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="line-clamp-2">{row.marmitaNote}</span>
+        </Badge>
       )}
       {row.outReason && (
         <Badge
