@@ -139,6 +139,37 @@ export const foodCapCents = (noteCents: number, dailyLimitCents: number, days = 
 export const foodCapLabel = (dailyLimitCents: number, days = 1): string =>
   `${formatCurrency(dailyLimitCents)}/dia${days > 1 ? ` × ${days} dias` : ''}`;
 
+/** Início da linha de observação gerada para nota de marmitas. */
+export const MARMITA_NOTE_PREFIX = 'Marmitas:';
+
+/** Dias trabalhados da nota de marmitas: inteiro de 2 a 31, ou null se inválido. */
+export const parseMarmitaDays = (value: string): number | null => {
+  if (!/^\d+$/.test(value.trim())) return null;
+  const n = Number(value);
+  return n >= 2 && n <= 31 ? n : null;
+};
+
+/**
+ * Observação da nota de marmitas: total ÷ dias trabalhados = valor por dia. Acima
+ * do teto diário, avisa que o reembolso para em dias × teto.
+ */
+export const marmitaNote = (noteCents: number, days: number, dailyLimitCents: number): string => {
+  const perDay = Math.round(noteCents / days);
+  const base = `${MARMITA_NOTE_PREFIX} ${formatCurrency(noteCents)} ÷ ${days} dias trabalhados = ${formatCurrency(perDay)}/dia`;
+  if (perDay <= dailyLimitCents) return base;
+  return `${base}. Acima de ${formatCurrency(dailyLimitCents)}/dia: reembolso limitado a ${formatCurrency(days * dailyLimitCents)}.`;
+};
+
+/** Linha de marmitas dentro das observações, se houver. */
+export const marmitaNoteLine = (notes: string | null | undefined): string | null =>
+  (notes ?? '').split('\n').find((l) => l.startsWith(MARMITA_NOTE_PREFIX)) ?? null;
+
+/** Observações com a linha de marmitas trocada (ou tirada, com `line` null). */
+export const withMarmitaNote = (notes: string | null | undefined, line: string | null): string =>
+  [line, ...(notes ?? '').split('\n').filter((l) => !l.startsWith(MARMITA_NOTE_PREFIX))]
+    .filter((l): l is string => !!l && l.trim() !== '')
+    .join('\n');
+
 export const formatDate = (date: string | Date): string => {
   return new Intl.DateTimeFormat('pt-BR').format(parseDateOnly(date));
 };

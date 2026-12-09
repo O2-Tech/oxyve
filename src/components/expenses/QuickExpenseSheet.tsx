@@ -73,9 +73,10 @@ import { groupBySector } from '@/lib/categoryGroups';
 import { useValidateReceipt, receiptPolicyBlocks, receiptDateNotice, prefetchReceiptReading } from '@/hooks/useValidateReceipt';
 import { receiptDateInWindow } from '@/lib/receiptDate';
 import { convertHeicToJpeg } from '@/lib/convertHeic';
-import { formatCurrency, parseAmountToCents, amountFieldError, endOfToday, minExpenseDate, foodCapCents, foodCapLabel, formatAmountInput } from '@/lib/constants';
+import { formatCurrency, parseAmountToCents, amountFieldError, endOfToday, minExpenseDate, foodCapCents, foodCapLabel, formatAmountInput, marmitaNote, parseMarmitaDays } from '@/lib/constants';
 import { useFoodCapAmount } from '@/hooks/useFoodCapAmount';
 import { FoodCapHint } from './FoodCapHint';
+import { MarmitaFields } from './MarmitaFields';
 import { O2Rings } from '@/components/brand/O2Rings';
 import { READ_WARN_BOX, READ_WARN_FIELD, READ_WARN_TEXT } from './readingWarning';
 
@@ -147,8 +148,9 @@ export function QuickExpenseSheet({
   const [isEvent, setIsEvent] = useState(false);
   // Justificativa obrigatória quando a despesa é marcada como evento (foge do teto).
   const [eventNote, setEventNote] = useState('');
-  // Dias que uma nota de alimentação cobre (marmitas do mês > 1). Teto = dias × limite diário.
-  const [foodDays, setFoodDays] = useState('1');
+  // Nota de marmitas: uma nota para vários dias trabalhados. Teto = dias × limite diário.
+  const [marmita, setMarmita] = useState(false);
+  const [foodDays, setFoodDays] = useState('');
   // Flash verde discreto quando o OCR entrega os dados (visual apenas).
   const [dataFlash, setDataFlash] = useState(false);
 
@@ -174,8 +176,9 @@ export function QuickExpenseSheet({
   });
 
   // Alimentação (sem evento): o campo Valor é o lançado, até dias × teto diário.
-  const foodDaysNum = Math.min(31, Math.max(1, parseInt(foodDays, 10) || 1));
   const capActive = isFood && !isEvent;
+  const isMarmita = capActive && marmita;
+  const foodDaysNum = isMarmita ? parseMarmitaDays(foodDays) ?? 1 : 1;
   const foodCap = useFoodCapAmount({
     active: capActive,
     dailyLimitCents: foodDailyLimit,
@@ -200,7 +203,8 @@ export function QuickExpenseSheet({
       setCategoryId('');
       setIsEvent(false);
       setEventNote('');
-      setFoodDays('1');
+      setMarmita(false);
+      setFoodDays('');
       setQueue([]);
       setBatchTotal(0);
       setSavedCount(0);
@@ -348,7 +352,8 @@ export function QuickExpenseSheet({
       validation.reset();
       setIsEvent(false);
       setEventNote('');
-      setFoodDays('1');
+      setMarmita(false);
+      setFoodDays('');
       form.reset({ date: new Date(), description: '', amount: '' });
       foodCap.reset();
       // A categoria fica: num lote ela costuma ser a mesma (ex.: refeições do mês).
@@ -439,13 +444,13 @@ export function QuickExpenseSheet({
       goToEdit();
       return;
     }
-    const multiDay = isFood && !isEvent && (parseInt(foodDays, 10) || 1) > 1;
-    if (multiDay) {
-      toast.error('Nota de vários dias: descreva as refeições em "Editar detalhes".');
-      goToEdit();
+    if (isMarmita && !parseMarmitaDays(foodDays)) {
+      toast.error('Nota de marmitas: informe os dias trabalhados (2 a 31).');
       return;
     }
-    const description = autoDescription(extracted?.extracted_supplier, selectedCategory?.name, extracted?.extracted_date);
+    const description = isMarmita
+      ? `Marmitas (${foodDaysNum} dias trabalhados)`
+      : autoDescription(extracted?.extracted_supplier, selectedCategory?.name, extracted?.extracted_date);
 
     try {
       const result = await createExpense.mutateAsync({
@@ -455,8 +460,12 @@ export function QuickExpenseSheet({
         amount_cents: launchedFromNote(extracted.extracted_amount_cents),
         category_id: categoryId,
         is_event: isEvent,
-        food_days: isFood && !isEvent ? Math.min(31, Math.max(1, parseInt(foodDays, 10) || 1)) : 1,
-        notes: isEvent ? eventNote.trim() : undefined,
+        food_days: foodDaysNum,
+        notes: isEvent
+          ? eventNote.trim()
+          : isMarmita
+            ? marmitaNote(extracted.extracted_amount_cents, foodDaysNum, foodDailyLimit)
+            : undefined,
         payment_method: 'personal_card',
         is_reimbursable: true,
         receipt_hash: file ? await receiptHash(file) : null,
@@ -478,8 +487,8 @@ export function QuickExpenseSheet({
       toast.error('Descreva o motivo da exceção de evento na observação.');
       return;
     }
-    if (isFood && !isEvent && (parseInt(foodDays, 10) || 1) > 1 && data.description.trim().length < 3) {
-      form.setError('description', { message: 'Descreva as refeições (ex.: 20 marmitas do mês).' });
+    if (isMarmita && !parseMarmitaDays(foodDays)) {
+      toast.error('Nota de marmitas: informe os dias trabalhados (2 a 31).');
       return;
     }
     const blocks = receiptPolicyBlocks(validation.result);
@@ -492,12 +501,18 @@ export function QuickExpenseSheet({
         date: format(data.date, 'yyyy-MM-dd'),
         description:
           data.description.trim() ||
-          autoDescription(validation.result?.extracted_supplier, selectedCategory?.name, format(data.date, 'yyyy-MM-dd')),
+          (isMarmita
+            ? `Marmitas (${foodDaysNum} dias trabalhados)`
+            : autoDescription(validation.result?.extracted_supplier, selectedCategory?.name, format(data.date, 'yyyy-MM-dd'))),
         amount_cents: parseAmountToCents(data.amount),
         category_id: categoryId,
         is_event: isEvent,
-        food_days: isFood && !isEvent ? Math.min(31, Math.max(1, parseInt(foodDays, 10) || 1)) : 1,
-        notes: isEvent ? eventNote.trim() : undefined,
+        food_days: foodDaysNum,
+        notes: isEvent
+          ? eventNote.trim()
+          : isMarmita
+            ? marmitaNote(foodCap.noteCents ?? parseAmountToCents(data.amount), foodDaysNum, foodDailyLimit)
+            : undefined,
         payment_method: 'personal_card',
         is_reimbursable: true,
         receipt_hash: file ? await receiptHash(file) : null,
@@ -588,22 +603,19 @@ export function QuickExpenseSheet({
         </Select>
       </div>
       {isFood && !isEvent && (
-        <div className="space-y-1.5">
-          <Label htmlFor="quick-food-days" className="o2-eyebrow">Dias cobertos pela nota</Label>
-          <Input
-            id="quick-food-days"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={31}
-            value={foodDays}
-            onChange={(e) => setFoodDays(e.target.value)}
-            className="h-11 w-28"
-          />
-          <p className="text-xs text-muted-foreground">
-            1 = refeição do dia. Marmitas ou compra para vários dias: quantos dias a nota cobre.
-          </p>
-        </div>
+        <MarmitaFields
+          id="quick-marmita"
+          checked={marmita}
+          onCheckedChange={(v) => {
+            setMarmita(v);
+            if (!v) setFoodDays('');
+          }}
+          days={foodDays}
+          onDaysChange={setFoodDays}
+          noteCents={foodCap.noteCents ?? validation.result?.extracted_amount_cents ?? null}
+          dailyLimitCents={foodDailyLimit}
+          error={marmita && foodDays !== '' && !parseMarmitaDays(foodDays) ? 'Informe de 2 a 31 dias' : undefined}
+        />
       )}
 
       <div className="flex items-start justify-between gap-3 rounded-lg border p-3">
@@ -897,7 +909,7 @@ export function QuickExpenseSheet({
               name="description"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Descrição <span className="font-normal text-muted-foreground">(opcional, exceto nota de vários dias)</span></FormLabel>
+                  <FormLabel>Descrição <span className="font-normal text-muted-foreground">(opcional)</span></FormLabel>
                   <FormControl>
                     <Input
                       placeholder="Ex: Almoço com cliente"

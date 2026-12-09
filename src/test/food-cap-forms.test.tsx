@@ -241,4 +241,60 @@ describe('QuickExpenseSheet — teto de alimentação', () => {
     });
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ amount_cents: 7000 })));
   });
+
+  it('nota de marmitas: 20 dias, salva dias e a conta nas observações', async () => {
+    invoke.mockResolvedValue(reading(80000));
+    render(<QuickExpenseSheet open onOpenChange={() => {}} />, { wrapper });
+    await photo();
+    fireEvent.change(categorySelect(), { target: { value: 'food1' } });
+    fireEvent.click(screen.getByTestId('quick-marmita-switch'));
+    fireEvent.change(screen.getByTestId('quick-marmita-days'), { target: { value: '20' } });
+    expect(text(screen.getByTestId('quick-marmita-note'))).toContain('R$ 800,00 ÷ 20 dias trabalhados = R$ 40,00/dia');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('quick-save-btn'));
+    });
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount_cents: 60000,
+          food_days: 20,
+          description: 'Marmitas (20 dias trabalhados)',
+          notes: expect.stringContaining('20 dias trabalhados'),
+        }),
+      ),
+    );
+  });
+
+  it('nota de marmitas sem dias não salva', async () => {
+    render(<QuickExpenseSheet open onOpenChange={() => {}} />, { wrapper });
+    await photo();
+    fireEvent.change(categorySelect(), { target: { value: 'food1' } });
+    fireEvent.click(screen.getByTestId('quick-marmita-switch'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('quick-save-btn'));
+    });
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
 });
+
+describe('ExpenseFormDialog — nota de marmitas', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    invoke.mockResolvedValue(reading(80000));
+    mutateAsync.mockResolvedValue({ expense: { id: 'e1' }, report: { id: 'r1' } });
+  });
+  afterEach(() => cleanup());
+
+  it('20 dias trabalhados: lançado 600 e a conta nas observações', { timeout: 10_000 }, async () => {
+    render(<ExpenseFormDialog open onOpenChange={() => {}} useCurrentReportFlow />, { wrapper });
+    fireEvent.change(categorySelect(), { target: { value: 'food1' } });
+    const amount = screen.getByTestId('expense-amount-input') as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: '800' } });
+    fireEvent.blur(amount);
+    fireEvent.click(screen.getByTestId('form-marmita-switch'));
+    fireEvent.change(screen.getByTestId('form-marmita-days'), { target: { value: '20' } });
+    await waitFor(() => expect(amount.value).toBe('600,00'));
+    expect(text(screen.getByTestId('form-marmita-note'))).toContain('R$ 800,00 ÷ 20 dias trabalhados = R$ 40,00/dia');
+  });
+});
+
