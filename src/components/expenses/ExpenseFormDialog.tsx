@@ -37,8 +37,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Calendar } from '@/components/ui/calendar';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { DatePopover } from './DatePopover';
 import { cn } from '@/lib/utils';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -638,39 +637,31 @@ export function ExpenseFormDialog({
             render={({ field }) => (
               <FormItem className="flex flex-col">
                 <FormLabel>Data</FormLabel>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <FormControl>
-                      <Button
-                        variant="outline"
-                        disabled={isReadOnly}
-                        data-testid="expense-date-btn"
-                        className={cn(
-                          'h-12 pl-3 text-left font-normal',
-                          !field.value && 'text-muted-foreground',
-                          flagDate && READ_WARN_FIELD,
-                        )}
-                      >
-                        {field.value ? (
-                          format(field.value, 'dd/MM/yyyy', { locale: ptBR })
-                        ) : (
-                          <span>Selecione</span>
-                        )}
-                        <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
-                      </Button>
-                    </FormControl>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0" align="start">
-                    <Calendar
-                      mode="single"
-                      selected={field.value}
-                      onSelect={field.onChange}
-                      disabled={(date) => date > endOfToday() || date < minExpenseDate(cycleCutoffDay)}
-                      initialFocus
-                      className="pointer-events-auto"
-                    />
-                  </PopoverContent>
-                </Popover>
+                <DatePopover
+                  value={field.value}
+                  onChange={field.onChange}
+                  disabled={(date) => date > endOfToday() || date < minExpenseDate(cycleCutoffDay)}
+                >
+                  <FormControl>
+                    <Button
+                      variant="outline"
+                      disabled={isReadOnly}
+                      data-testid="expense-date-btn"
+                      className={cn(
+                        'h-12 pl-3 text-left font-normal',
+                        !field.value && 'text-muted-foreground',
+                        flagDate && READ_WARN_FIELD,
+                      )}
+                    >
+                      {field.value ? (
+                        format(field.value, 'dd/MM/yyyy', { locale: ptBR })
+                      ) : (
+                        <span>Selecione</span>
+                      )}
+                      <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
+                    </Button>
+                  </FormControl>
+                </DatePopover>
                 {flagDate && <p className={READ_WARN_TEXT}>Confira a data lida</p>}
                 <FormMessage />
               </FormItem>
