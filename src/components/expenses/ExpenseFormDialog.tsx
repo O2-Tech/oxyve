@@ -15,6 +15,7 @@ import {
   DrawerContent,
   DrawerHeader,
   DrawerTitle,
+  DrawerCloseButton,
 } from '@/components/ui/drawer';
 import {
   Form,
@@ -48,11 +49,12 @@ import {
   Expense,
 } from '@/hooks/useExpenses';
 import { useActiveExpenseTypes, ExpenseType } from '@/hooks/useExpenseTypes';
-import { groupBySector } from '@/lib/categoryGroups';
+import { forSector, groupBySector } from '@/lib/categoryGroups';
 import { useExpensePolicy, useActiveCostCenters, useActiveProjects } from '@/hooks/usePolicy';
 import { useDashboardContext, useCreateExpenseInReport, useReportForDate, cycleForDate, CurrentReport, DEFAULT_CYCLE_CUTOFF_DAY } from '@/hooks/useCurrentReport';
 import { PAYMENT_METHOD_LABELS, formatCurrency, parseAmountToCents, parseDecimalBR, amountFieldError, endOfToday, minExpenseDate, formatAmountInput, MAX_EXPENSE_AGE_DAYS, marmitaNote, marmitaNoteLine, parseMarmitaDays, withMarmitaNote } from '@/lib/constants';
 import { useFoodCapAmount } from '@/hooks/useFoodCapAmount';
+import { useNoteUsage } from '@/hooks/useNoteUsage';
 import { FoodCapHint } from './FoodCapHint';
 import { MarmitaFields } from './MarmitaFields';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -103,6 +105,8 @@ export function ExpenseFormDialog({
   const [selectedCategory, setSelectedCategory] = useState<ExpenseType | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
+  // Hash da foto anexada: a nota de marmitas pode já ter sido usada em outro mês.
+  const [receiptHashValue, setReceiptHashValue] = useState<string | null>(null);
   const receiptValidation = useValidateReceipt();
 
   // B16: ref para o FileReader em curso, permitindo abortar em unmount /
@@ -212,11 +216,15 @@ export function ExpenseFormDialog({
 
   // Alimentação (sem evento): o campo Valor é o lançado, até dias × teto diário;
   // o valor da nota fica como referência (e é o que se compara com a leitura).
+  const noteHash = isMarmita ? receiptHashValue ?? expense?.receipt_hash ?? null : null;
+  const { data: noteUsage } = useNoteUsage(noteHash, expense?.id);
+  const noteUsedCents = noteUsage?.usedCents ?? 0;
   const foodCap = useFoodCapAmount({
     active: isFood && !watchedIsEvent,
     dailyLimitCents: foodDailyLimit,
     days: foodDaysNum,
     setAmount: (v) => form.setValue('amount', v, { shouldValidate: true }),
+    usedCents: noteUsedCents,
   });
   const { reset: resetFoodCap, referenceCents } = foodCap;
 
@@ -281,6 +289,7 @@ export function ExpenseFormDialog({
       });
       setReceiptFile(null);
       setReceiptPreview(null);
+      setReceiptHashValue(null);
       resetFoodCap(expense.amount_cents);
     } else {
       form.reset({
@@ -302,6 +311,7 @@ export function ExpenseFormDialog({
       });
       setReceiptFile(null);
       setReceiptPreview(null);
+      setReceiptHashValue(null);
       resetFoodCap();
     }
   }, [expense, form, open, resetFoodCap]);
@@ -329,6 +339,7 @@ export function ExpenseFormDialog({
     if (!file) {
       setReceiptFile(null);
       setReceiptPreview(null);
+      setReceiptHashValue(null);
       lastValidatedRef.current = null;
       resetValidation();
       return;
@@ -354,6 +365,7 @@ export function ExpenseFormDialog({
     }
 
     setReceiptFile(processedFile);
+    setReceiptHashValue(await receiptHash(processedFile));
 
     if (processedFile.type.startsWith('image/')) {
       // B16: cancelar reader anterior (se houver) e guardar instância
@@ -454,9 +466,10 @@ export function ExpenseFormDialog({
     canFlag && readReview.date && !!readResult.extracted_date && watchedDateKey === readResult.extracted_date;
 
   // Mesmo caminho da captura rápida (lib/receipts): sobe o arquivo e grava path + hash.
-  const uploadReceipt = async (expenseId: string, reportId: string | null | undefined) => {
+  const uploadReceipt = async (expenseId: string, reportId: string | null | undefined, noteCents?: number | null) => {
     if (!receiptFile || !profile?.org_id) return;
     await attachReceipt({
+      noteCents,
       file: receiptFile,
       orgId: profile.org_id,
       userId: profile.id,
@@ -468,9 +481,14 @@ export function ExpenseFormDialog({
 
   // A despesa já foi gravada quando isto roda. Se o upload falhar, fecha o diálogo:
   // reenviar o form criaria a despesa de novo (e ela viraria possível duplicidade).
-  const uploadAfterSave = async (expenseId: string, reportId: string | null | undefined, failMessage: string) => {
+  const uploadAfterSave = async (
+    expenseId: string,
+    reportId: string | null | undefined,
+    failMessage: string,
+    noteCents?: number | null,
+  ) => {
     try {
-      await uploadReceipt(expenseId, reportId);
+      await uploadReceipt(expenseId, reportId, noteCents);
       // receipt_path foi gravado depois do onSuccess da mutation: sem isso a lista e o
       // relatório seguiam mostrando a despesa sem comprovante até o próximo refetch.
       queryClient.invalidateQueries({ queryKey: ['expenses'] });
@@ -515,13 +533,17 @@ export function ExpenseFormDialog({
       // nota) fica como está: o campo Valor ali é o lançado, não a nota.
       const keepMarmitaLine =
         isEditing && foodCap.noteCents == null && (expense?.food_days ?? 1) === foodDaysNum && !!marmitaNoteLine(data.notes);
+      const noteTotalCents = isMarmita ? foodCap.noteCents ?? expense?.note_cents ?? amountCents : null;
       const notes = !isMarmita
         ? withMarmitaNote(data.notes, null)
-        : keepMarmitaLine
+        : keepMarmitaLine && !noteUsedCents
           ? data.notes ?? ''
           : withMarmitaNote(
               data.notes,
-              marmitaNote(foodCap.noteCents ?? amountCents, foodDaysNum, foodDailyLimit),
+              marmitaNote(noteTotalCents ?? amountCents, foodDaysNum, foodDailyLimit) +
+                (noteUsedCents > 0
+                  ? `. Nota já usada em ${formatCurrency(noteUsedCents)} em outro mês; neste mês ${formatCurrency(amountCents)}.`
+                  : ''),
             );
 
       const payload = {
@@ -544,6 +566,7 @@ export function ExpenseFormDialog({
         cost_center_id: data.cost_center_id || null,
         project_id: data.project_id || null,
         food_days: foodDaysNum,
+        note_cents: noteTotalCents,
         receipt_hash: receiptFile ? await receiptHash(receiptFile) : undefined,
       };
 
@@ -556,16 +579,22 @@ export function ExpenseFormDialog({
             expense.id,
             expense.report?.id,
             'Alterações salvas, mas o comprovante novo não subiu. Tente anexar de novo em Despesas › Editar.',
+            noteTotalCents,
           );
         }
       } else if (useCurrentReportFlow) {
-        const result = await createExpenseInReport.mutateAsync(payload);
+        // Nota de marmitas: o hash vai junto com o valor da nota no anexo, para o banco
+        // conferir o que sobra dela (a criação pela RPC não recebe o valor da nota).
+        const result = await createExpenseInReport.mutateAsync(
+          isMarmita ? { ...payload, receipt_hash: undefined } : payload,
+        );
         if (receiptFile && result.expense?.id) {
           // Despesa tardia não tem `report`; a pasta segue o relatório do período.
           await uploadAfterSave(
             result.expense.id,
             result.report?.id ?? result.late_report?.id,
             'Despesa salva sem comprovante: o arquivo não subiu. Anexe depois em Despesas › Editar.',
+            noteTotalCents,
           );
         }
       } else {
@@ -598,6 +627,13 @@ export function ExpenseFormDialog({
       (reportToBeCreated && dateStrForQuery ? cycleForDate(dateStrForQuery, cycleCutoffDay) : null) ||
       dashboardContext?.current_report;
   const cycleClosed = !isEditing && !!currentReportForDate && currentReportForDate.status !== 'draft';
+  // Editar a data não troca o lançamento de relatório: avisa quando ela sai do período.
+  const outsideReport =
+    isEditing &&
+    !!expense?.report?.start_date &&
+    !!expense?.report?.end_date &&
+    !!watchedDateKey &&
+    (watchedDateKey < expense.report.start_date || watchedDateKey > expense.report.end_date);
 
   const formContent = (
     <Form {...form}>
@@ -625,7 +661,18 @@ export function ExpenseFormDialog({
         )}
         {isEditing && expense?.report && (
           <Alert>
-            <AlertDescription className="text-sm">Relatório: {expense.report.title}</AlertDescription>
+            <AlertDescription className="text-sm" data-testid="expense-report-info">
+              Este lançamento está no <strong>{expense.report.title}</strong>
+              {expense.report.start_date && expense.report.end_date && (
+                <> ({format(parseISO(expense.report.start_date), 'dd/MM')} a {format(parseISO(expense.report.end_date), 'dd/MM')})</>
+              )}
+              .
+              {outsideReport && (
+                <span className="mt-1 block text-[hsl(var(--status-event))]" data-testid="expense-outside-report">
+                  A nova data fica fora desse período, mas o lançamento continua no {expense.report.title}.
+                </span>
+              )}
+            </AlertDescription>
           </Alert>
         )}
 
@@ -755,7 +802,9 @@ export function ExpenseFormDialog({
                     </SelectTrigger>
                   </FormControl>
                   <SelectContent>
-                    {groupBySector(categories?.filter(c => c.is_active) ?? []).map((g) => (
+                    {groupBySector(
+                      forSector(categories?.filter((c) => c.is_active) ?? [], profile?.sector, expense?.category_id),
+                    ).map((g) => (
                       <SelectGroup key={g.sector}>
                         <SelectLabel>{g.sector}</SelectLabel>
                         {g.items.map((cat) => (
@@ -980,7 +1029,8 @@ export function ExpenseFormDialog({
             }}
             days={watchedFoodDays ?? ''}
             onDaysChange={(v) => form.setValue('food_days', v, { shouldValidate: form.formState.isSubmitted })}
-            noteCents={foodCap.noteCents ?? (parseAmountToCents(watchedAmount || '') || null)}
+            noteCents={foodCap.noteCents ?? expense?.note_cents ?? (parseAmountToCents(watchedAmount || '') || null)}
+            usedCents={noteUsedCents}
             dailyLimitCents={foodDailyLimit}
             disabled={isReadOnly}
             error={form.formState.errors.food_days?.message}
@@ -1094,11 +1144,13 @@ export function ExpenseFormDialog({
 
   // Use Drawer on mobile, Dialog on desktop
   if (isMobile) {
+    // Sem fechar ao tocar fora nem ao arrastar: no celular o lançamento sumia no meio.
     return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
+      <Drawer open={open} onOpenChange={onOpenChange} dismissible={false}>
         <DrawerContent className="max-h-[90vh]">
-          <DrawerHeader>
+          <DrawerHeader className="relative pr-14">
             <DrawerTitle>{title}</DrawerTitle>
+            <DrawerCloseButton onClick={() => onOpenChange(false)} />
           </DrawerHeader>
           <div className="overflow-y-auto px-4 pb-6">
             {formContent}
@@ -1110,7 +1162,8 @@ export function ExpenseFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+      {/* Tocar fora não fecha: perdia o lançamento pela metade. Fecha no X ou em Cancelar. */}
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>

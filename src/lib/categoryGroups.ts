@@ -21,6 +21,20 @@ export interface CategoryGroup<T> {
   items: T[];
 }
 
+/**
+ * Só as categorias da área da pessoa e as gerais (sem setor). Sem área no perfil,
+ * todas. `keepId` mantém a categoria que a despesa já tem, mesmo de outra área.
+ */
+export function forSector<T extends Groupable & { id: string }>(
+  types: readonly T[],
+  sector: string | null | undefined,
+  keepId?: string | null,
+): T[] {
+  const area = sector?.trim();
+  if (!area) return [...types];
+  return types.filter((t) => !t.sector?.trim() || t.sector.trim() === area || t.id === keepId);
+}
+
 export function groupBySector<T extends Groupable>(types: readonly T[]): CategoryGroup<T>[] {
   const groups = new Map<string, T[]>();
   for (const t of types) {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupBySector, SECTOR_FALLBACK } from './categoryGroups';
+import { forSector, groupBySector, SECTOR_FALLBACK } from './categoryGroups';
 
 const cat = (name: string, kind: string, sector: string | null) => ({ name, kind, sector });
 
@@ -80,5 +80,26 @@ describe('groupBySector', () => {
       'Materiais de Uso e Consumo',
       'Software e Tecnologia',
     ]);
+  });
+});
+
+describe('forSector', () => {
+  const tipos = [
+    { id: 'a', name: 'Alimentação – Tech', kind: 'food', sector: 'Tech' },
+    { id: 'b', name: 'Alimentação – Comercial', kind: 'food', sector: 'Comercial' },
+    { id: 'c', name: 'Software e Tecnologia', kind: 'other', sector: null },
+  ];
+
+  it('com área: só as da área e as gerais', () => {
+    expect(forSector(tipos, 'Tech').map((t) => t.id)).toEqual(['a', 'c']);
+  });
+
+  it('sem área: todas', () => {
+    expect(forSector(tipos, null)).toHaveLength(3);
+    expect(forSector(tipos, '  ')).toHaveLength(3);
+  });
+
+  it('mantém a categoria que a despesa já tem, mesmo de outra área', () => {
+    expect(forSector(tipos, 'Tech', 'b').map((t) => t.id)).toEqual(['a', 'b', 'c']);
   });
 });

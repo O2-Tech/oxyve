@@ -29,6 +29,7 @@ import {
   DrawerContent,
   DrawerHeader,
   DrawerTitle,
+  DrawerCloseButton,
 } from '@/components/ui/drawer';
 import {
   Dialog,
@@ -68,7 +69,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { attachReceipt, receiptFileProblem, receiptHash } from '@/lib/receipts';
 import { useExpensePolicy } from '@/hooks/usePolicy';
 import { useActiveExpenseTypes } from '@/hooks/useExpenseTypes';
-import { groupBySector } from '@/lib/categoryGroups';
+import { forSector, groupBySector } from '@/lib/categoryGroups';
 import { useValidateReceipt, receiptPolicyBlocks, receiptDateNotice, prefetchReceiptReading } from '@/hooks/useValidateReceipt';
 import { receiptDateInWindow } from '@/lib/receiptDate';
 import { convertHeicToJpeg } from '@/lib/convertHeic';
@@ -76,6 +77,7 @@ import { formatCurrency, parseAmountToCents, amountFieldError, endOfToday, minEx
 import { useFoodCapAmount } from '@/hooks/useFoodCapAmount';
 import { FoodCapHint } from './FoodCapHint';
 import { MarmitaFields } from './MarmitaFields';
+import { useNoteUsage } from '@/hooks/useNoteUsage';
 import { O2Rings } from '@/components/brand/O2Rings';
 import { READ_WARN_BOX, READ_WARN_FIELD, READ_WARN_TEXT } from './readingWarning';
 
@@ -161,7 +163,7 @@ export function QuickExpenseSheet({
   const { profile } = useAuth();
   const { data: categories = [] } = useActiveExpenseTypes();
 
-  const grouped = useMemo(() => groupBySector(categories), [categories]);
+  const grouped = useMemo(() => groupBySector(forSector(categories, profile?.sector)), [categories, profile?.sector]);
   const selectedCategory = categories.find((c) => c.id === categoryId);
   const isFood = selectedCategory?.kind === 'food';
 
@@ -178,16 +180,31 @@ export function QuickExpenseSheet({
   const capActive = isFood && !isEvent;
   const isMarmita = capActive && marmita;
   const foodDaysNum = isMarmita ? parseMarmitaDays(foodDays) ?? 1 : 1;
+  // Nota de marmitas já lançada em outro mês (mesma foto): só o que sobra dela entra.
+  const [fileHash, setFileHash] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (file) void receiptHash(file).then((h) => alive && setFileHash(h));
+    else setFileHash(null);
+    return () => {
+      alive = false;
+    };
+  }, [file]);
+  const { data: noteUsage } = useNoteUsage(isMarmita ? fileHash : null);
+  const noteUsedCents = noteUsage?.usedCents ?? 0;
   const foodCap = useFoodCapAmount({
     active: capActive,
     dailyLimitCents: foodDailyLimit,
     days: foodDaysNum,
     setAmount: (v) => form.setValue('amount', v, { shouldValidate: true }),
+    usedCents: noteUsedCents,
   });
   const watchedAmount = form.watch('amount');
   /** Valor lançado a partir do valor da nota lido no comprovante. */
   const launchedFromNote = (noteCents: number) =>
-    capActive ? foodCapCents(noteCents, foodDailyLimit, foodDaysNum) : noteCents;
+    capActive
+      ? Math.min(foodCapCents(noteCents, foodDailyLimit, foodDaysNum), Math.max(noteCents - noteUsedCents, 0))
+      : noteCents;
 
   // Reset state quando o sheet abre/fecha.
   useEffect(() => {
@@ -389,10 +406,11 @@ export function QuickExpenseSheet({
 
   // A despesa já existe quando isto roda; se o upload falhar, ela fica sem anexo e
   // o usuário precisa saber — não pode parecer que o comprovante foi junto.
-  const saveReceipt = async (result: CreateExpenseInReportResult) => {
+  const saveReceipt = async (result: CreateExpenseInReportResult, noteCents?: number | null) => {
     if (!file || !profile?.org_id || !result?.expense?.id) return;
     try {
       await attachReceipt({
+        noteCents,
         file,
         orgId: profile.org_id,
         userId: profile.id,
@@ -406,6 +424,11 @@ export function QuickExpenseSheet({
       toast.error('Despesa salva, mas o comprovante não subiu. Anexe de novo em Despesas › Ver detalhes.');
     }
   };
+
+  const usedNoteLine = (launchedCents: number) =>
+    noteUsedCents > 0
+      ? `. Nota já usada em ${formatCurrency(noteUsedCents)} em outro mês; neste mês ${formatCurrency(launchedCents)}.`
+      : '';
 
   const handleQuickSave = async () => {
     if (!file) return;
@@ -463,13 +486,14 @@ export function QuickExpenseSheet({
         notes: isEvent
           ? eventNote.trim()
           : isMarmita
-            ? marmitaNote(extracted.extracted_amount_cents, foodDaysNum, foodDailyLimit)
+            ? marmitaNote(extracted.extracted_amount_cents, foodDaysNum, foodDailyLimit) + usedNoteLine(launchedFromNote(extracted.extracted_amount_cents))
             : undefined,
         payment_method: 'personal_card',
         is_reimbursable: true,
-        receipt_hash: file ? await receiptHash(file) : null,
+        // Nota de marmitas: o hash vai no anexo, junto com o valor da nota.
+        receipt_hash: file && !isMarmita ? await receiptHash(file) : null,
       });
-      await saveReceipt(result);
+      await saveReceipt(result, isMarmita ? extracted.extracted_amount_cents : null);
       await finishCurrent(true);
     } catch (err) {
       // toast já vem do useCreateExpenseInReport.onError
@@ -510,13 +534,14 @@ export function QuickExpenseSheet({
         notes: isEvent
           ? eventNote.trim()
           : isMarmita
-            ? marmitaNote(foodCap.noteCents ?? parseAmountToCents(data.amount), foodDaysNum, foodDailyLimit)
+            ? marmitaNote(foodCap.noteCents ?? parseAmountToCents(data.amount), foodDaysNum, foodDailyLimit) +
+              usedNoteLine(parseAmountToCents(data.amount))
             : undefined,
         payment_method: 'personal_card',
         is_reimbursable: true,
-        receipt_hash: file ? await receiptHash(file) : null,
+        receipt_hash: file && !isMarmita ? await receiptHash(file) : null,
       });
-      await saveReceipt(result);
+      await saveReceipt(result, isMarmita ? foodCap.noteCents ?? parseAmountToCents(data.amount) : null);
       await finishCurrent(true);
     } catch (err) {
       console.error('edit submit failed', err);
@@ -612,6 +637,7 @@ export function QuickExpenseSheet({
           days={foodDays}
           onDaysChange={setFoodDays}
           noteCents={foodCap.noteCents ?? validation.result?.extracted_amount_cents ?? null}
+          usedCents={noteUsedCents}
           dailyLimitCents={foodDailyLimit}
           error={marmita && foodDays !== '' && !parseMarmitaDays(foodDays) ? 'Informe de 2 a 31 dias' : undefined}
         />
@@ -1026,11 +1052,13 @@ export function QuickExpenseSheet({
   const title = inBatch && step !== 'capture' ? `${baseTitle} · nota ${batchPosition} de ${batchTotal}` : baseTitle;
 
   if (isMobile) {
+    // Sem fechar ao tocar fora nem ao arrastar: no celular o lançamento sumia no meio.
     return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
+      <Drawer open={open} onOpenChange={onOpenChange} dismissible={false}>
         <DrawerContent className="max-h-[90vh]">
-          <DrawerHeader>
+          <DrawerHeader className="relative pr-14">
             <DrawerTitle>{title}</DrawerTitle>
+            <DrawerCloseButton onClick={() => onOpenChange(false)} />
           </DrawerHeader>
           {content}
         </DrawerContent>
@@ -1040,7 +1068,8 @@ export function QuickExpenseSheet({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+      {/* Tocar fora não fecha: perdia o lançamento pela metade. Fecha no X ou em Cancelar. */}
+      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>

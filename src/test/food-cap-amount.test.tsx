@@ -123,3 +123,36 @@ describe('useFoodCapAmount', () => {
     expect(hook.result.current.noteCents).toBeNull();
   });
 });
+
+describe('useFoodCapAmount — nota de marmitas usada em outro mês', () => {
+  it('nota de 105,45 já usada em 50 → lança só os 55,45 que sobram', () => {
+    const field = { value: '' };
+    const { result } = renderHook(() =>
+      useFoodCapAmount({ active: true, days: 7, dailyLimitCents: 3000, usedCents: 5000, setAmount: (v) => (field.value = v) }),
+    );
+    act(() => result.current.applyNote(10545));
+    expect(field.value).toBe('55,45');
+  });
+
+  it('dias × teto menor que o que sobra → vale o teto', () => {
+    const field = { value: '' };
+    const { result } = renderHook(() =>
+      useFoodCapAmount({ active: true, days: 2, dailyLimitCents: 3000, usedCents: 1000, setAmount: (v) => (field.value = v) }),
+    );
+    act(() => result.current.applyNote(20000));
+    expect(field.value).toBe('60,00');
+  });
+
+  it('o uso carregando depois recalcula o campo', () => {
+    const field = { value: '' };
+    const { result, rerender } = renderHook(
+      ({ used }: { used: number }) =>
+        useFoodCapAmount({ active: true, days: 7, dailyLimitCents: 3000, usedCents: used, setAmount: (v) => (field.value = v) }),
+      { initialProps: { used: 0 } },
+    );
+    act(() => result.current.applyNote(10545));
+    expect(field.value).toBe('105,45');
+    rerender({ used: 9000 });
+    expect(field.value).toBe('15,45');
+  });
+});

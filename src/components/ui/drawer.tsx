@@ -1,4 +1,5 @@
 import * as React from "react";
+import { X } from "lucide-react";
 import { Drawer as DrawerPrimitive } from "vaul";
 
 import { cn } from "@/lib/utils";
@@ -53,6 +54,19 @@ const DrawerFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivEleme
 );
 DrawerFooter.displayName = "DrawerFooter";
 
+// X da gaveta que não fecha ao tocar fora nem ao arrastar (dismissible={false}).
+const DrawerCloseButton = ({ onClick }: { onClick: () => void }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring"
+    data-testid="drawer-close"
+  >
+    <X className="h-5 w-5" />
+    <span className="sr-only">Fechar</span>
+  </button>
+);
+
 const DrawerTitle = React.forwardRef<
   React.ElementRef<typeof DrawerPrimitive.Title>,
   React.ComponentPropsWithoutRef<typeof DrawerPrimitive.Title>
@@ -82,6 +96,7 @@ export {
   DrawerContent,
   DrawerHeader,
   DrawerFooter,
+  DrawerCloseButton,
   DrawerTitle,
   DrawerDescription,
 };

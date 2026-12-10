@@ -12,12 +12,18 @@ export async function attachReceipt(opts: {
   expenseId: string;
   /** Data lida da nota (YYYY-MM-DD), para o gestor ver se difere do dia da despesa. */
   receiptDate?: string | null;
+  /** Nota de marmitas: valor total da nota, gravado junto com o hash (o banco limita o uso por ele). */
+  noteCents?: number | null;
 }): Promise<string> {
   const ext = opts.file.name.split('.').pop() || 'jpg';
   const path = `${opts.orgId}/${opts.userId}/${opts.reportId || 'unassigned'}/${opts.expenseId}/${Date.now()}.${ext}`;
   const { error: uploadError } = await supabase.storage.from('receipts').upload(path, opts.file);
   if (uploadError) throw uploadError;
-  const base = { receipt_path: path, receipt_hash: await receiptHash(opts.file) };
+  const base = {
+    receipt_path: path,
+    receipt_hash: await receiptHash(opts.file),
+    ...(opts.noteCents ? { note_cents: opts.noteCents } : {}),
+  };
   const fields = opts.receiptDate ? { ...base, receipt_date: opts.receiptDate } : base;
   let { error: updateError } = await supabase.from('expenses').update(fields).eq('id', opts.expenseId);
   // Banco ainda sem a coluna receipt_date (front publicado antes da migration): grava

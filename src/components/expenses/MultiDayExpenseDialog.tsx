@@ -46,8 +46,9 @@ import { CalendarIcon, Loader2, PartyPopper, CalendarDays } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatCurrency, parseAmountToCents, formatAmountInput, endOfToday, minExpenseDate } from '@/lib/constants';
 import { multiDayCount, multiDayRanges, multiDaySchema } from './multiDaySchema';
+import { useAuth } from '@/contexts/AuthContext';
 import { useActiveExpenseTypes } from '@/hooks/useExpenseTypes';
-import { groupBySector } from '@/lib/categoryGroups';
+import { forSector, groupBySector } from '@/lib/categoryGroups';
 import { useCreateExpenseMultiday } from '@/hooks/useCurrentReport';
 import { useExpensePolicy } from '@/hooks/usePolicy';
 import { useFoodCapAmount } from '@/hooks/useFoodCapAmount';
@@ -72,7 +73,8 @@ export function MultiDayExpenseDialog({
 }: MultiDayExpenseDialogProps) {
   const { data: categories = [] } = useActiveExpenseTypes();
   const createMultiday = useCreateExpenseMultiday();
-  const grouped = useMemo(() => groupBySector(categories), [categories]);
+  const { profile } = useAuth();
+  const grouped = useMemo(() => groupBySector(forSector(categories, profile?.sector)), [categories, profile?.sector]);
 
   const form = useForm<FormData>({
     resolver: zodResolver(multiDaySchema),
@@ -147,7 +149,8 @@ export function MultiDayExpenseDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+      {/* Tocar fora não fecha: perdia o lançamento pela metade. Fecha no X ou em Cancelar. */}
+      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CalendarDays className="h-5 w-5" />

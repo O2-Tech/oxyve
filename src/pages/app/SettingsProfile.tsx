@@ -29,6 +29,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { Loader2, User } from 'lucide-react';
 import { PushSettingsCard } from '@/components/notifications/PushSettingsCard';
+import { useActiveExpenseTypes } from '@/hooks/useExpenseTypes';
 
 // GAP-G022: validação CPF / CNPJ por módulo 11 (lib `cpf-cnpj-validator`).
 const optionalDigits = z
@@ -68,6 +69,7 @@ const formSchema = z
     full_name: z.string().min(1, 'Nome é obrigatório'),
     email: z.string().email('Email inválido'),
     cpf_cnpj: optionalDigits,
+    sector: z.string().optional().or(z.literal('')),
     bank_name: z.string().optional().or(z.literal('')),
     bank_branch: z.string().optional().or(z.literal('')),
     bank_account: z.string().optional().or(z.literal('')),
@@ -106,6 +108,7 @@ export default function SettingsProfile() {
       full_name: '',
       email: '',
       cpf_cnpj: '',
+      sector: '',
       bank_name: '',
       bank_branch: '',
       bank_account: '',
@@ -120,6 +123,7 @@ export default function SettingsProfile() {
         full_name: profile.full_name || '',
         email: user.email || '',
         cpf_cnpj: profile.cpf_cnpj || '',
+        sector: profile.sector || '',
         bank_name: profile.bank_name || '',
         bank_branch: profile.bank_branch || '',
         bank_account: profile.bank_account || '',
@@ -136,6 +140,7 @@ export default function SettingsProfile() {
       const payload: Record<string, unknown> = {
         full_name: data.full_name,
         cpf_cnpj: data.cpf_cnpj || null,
+        sector: data.sector || null,
         bank_name: data.bank_name || null,
         bank_branch: data.bank_branch || null,
         bank_account: data.bank_account || null,
@@ -160,6 +165,16 @@ export default function SettingsProfile() {
   const onSubmit = (data: FormData) => {
     updateProfile.mutate(data);
   };
+
+  // Áreas = setores das categorias (Alimentação – Tech, Deslocamento – Tech…).
+  const { data: categories = [] } = useActiveExpenseTypes();
+  const sectors = useMemo(
+    () =>
+      [...new Set(categories.map((c) => c.sector?.trim()).filter((x): x is string => !!x))].sort((a, b) =>
+        a.localeCompare(b, 'pt-BR'),
+      ),
+    [categories],
+  );
 
   const pixTypeOptions = useMemo(
     () => [
@@ -221,6 +236,34 @@ export default function SettingsProfile() {
                         <FormControl>
                           <Input className="h-12 lg:h-10" {...field} disabled />
                         </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="sector"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Área</FormLabel>
+                        <Select onValueChange={field.onChange} value={field.value || ''}>
+                          <FormControl>
+                            <SelectTrigger className="h-12 lg:h-10" data-testid="profile-sector">
+                              <SelectValue placeholder="Selecione a sua área" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {sectors.map((sec) => (
+                              <SelectItem key={sec} value={sec}>
+                                {sec}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <p className="text-xs text-muted-foreground">
+                          No lançamento aparecem só as categorias da sua área e as gerais.
+                        </p>
                         <FormMessage />
                       </FormItem>
                     )}

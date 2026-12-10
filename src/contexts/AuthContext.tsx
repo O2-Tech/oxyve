@@ -23,6 +23,8 @@ interface Profile {
   pix_key?: string | null;
   pix_key_type?: PixKeyType | null;
   cpf_cnpj?: string | null;
+  /** Área da pessoa: o tipo de despesa mostra só as categorias dela e as gerais. */
+  sector?: string | null;
 }
 
 interface UserRole {
