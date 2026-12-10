@@ -41,14 +41,14 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Calendar } from '@/components/ui/calendar';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { DatePopover } from './DatePopover';
 import { CalendarIcon, Loader2, PartyPopper, CalendarDays } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatCurrency, parseAmountToCents, formatAmountInput, endOfToday, minExpenseDate } from '@/lib/constants';
 import { multiDayCount, multiDayRanges, multiDaySchema } from './multiDaySchema';
+import { useAuth } from '@/contexts/AuthContext';
 import { useActiveExpenseTypes } from '@/hooks/useExpenseTypes';
-import { groupBySector } from '@/lib/categoryGroups';
+import { forSector, groupBySector } from '@/lib/categoryGroups';
 import { useCreateExpenseMultiday } from '@/hooks/useCurrentReport';
 import { useExpensePolicy } from '@/hooks/usePolicy';
 import { useFoodCapAmount } from '@/hooks/useFoodCapAmount';
@@ -73,7 +73,8 @@ export function MultiDayExpenseDialog({
 }: MultiDayExpenseDialogProps) {
   const { data: categories = [] } = useActiveExpenseTypes();
   const createMultiday = useCreateExpenseMultiday();
-  const grouped = useMemo(() => groupBySector(categories), [categories]);
+  const { profile } = useAuth();
+  const grouped = useMemo(() => groupBySector(forSector(categories, profile?.sector)), [categories, profile?.sector]);
 
   const form = useForm<FormData>({
     resolver: zodResolver(multiDaySchema),
@@ -148,7 +149,8 @@ export function MultiDayExpenseDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+      {/* Tocar fora não fecha: perdia o lançamento pela metade. Fecha no X ou em Cancelar. */}
+      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CalendarDays className="h-5 w-5" />
@@ -221,29 +223,21 @@ export function MultiDayExpenseDialog({
                 render={({ field }) => (
                   <FormItem className="flex flex-col">
                     <FormLabel>De</FormLabel>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <FormControl>
-                          <Button
-                            variant="outline"
-                            className={cn('h-12 pl-3 text-left font-normal', !field.value && 'text-muted-foreground')}
-                          >
-                            {field.value ? format(field.value, 'dd/MM/yyyy', { locale: ptBR }) : <span>Início</span>}
-                            <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
-                          </Button>
-                        </FormControl>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0" align="start">
-                        <Calendar
-                          mode="single"
-                          selected={field.value}
-                          onSelect={field.onChange}
-                          disabled={(d) => d > endOfToday() || d < minExpenseDate(policy?.cycle_cutoff_day)}
-                          initialFocus
-                          className="pointer-events-auto"
-                        />
-                      </PopoverContent>
-                    </Popover>
+                    <DatePopover
+                      value={field.value}
+                      onChange={field.onChange}
+                      disabled={(d) => d > endOfToday() || d < minExpenseDate(policy?.cycle_cutoff_day)}
+                    >
+                      <FormControl>
+                        <Button
+                          variant="outline"
+                          className={cn('h-12 pl-3 text-left font-normal', !field.value && 'text-muted-foreground')}
+                        >
+                          {field.value ? format(field.value, 'dd/MM/yyyy', { locale: ptBR }) : <span>Início</span>}
+                          <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
+                        </Button>
+                      </FormControl>
+                    </DatePopover>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -254,29 +248,21 @@ export function MultiDayExpenseDialog({
                 render={({ field }) => (
                   <FormItem className="flex flex-col">
                     <FormLabel>Até</FormLabel>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <FormControl>
-                          <Button
-                            variant="outline"
-                            className={cn('h-12 pl-3 text-left font-normal', !field.value && 'text-muted-foreground')}
-                          >
-                            {field.value ? format(field.value, 'dd/MM/yyyy', { locale: ptBR }) : <span>Fim</span>}
-                            <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
-                          </Button>
-                        </FormControl>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0" align="start">
-                        <Calendar
-                          mode="single"
-                          selected={field.value}
-                          onSelect={field.onChange}
-                          disabled={(d) => d > endOfToday() || d < minExpenseDate(policy?.cycle_cutoff_day) || (!!start && d < start)}
-                          initialFocus
-                          className="pointer-events-auto"
-                        />
-                      </PopoverContent>
-                    </Popover>
+                    <DatePopover
+                      value={field.value}
+                      onChange={field.onChange}
+                      disabled={(d) => d > endOfToday() || d < minExpenseDate(policy?.cycle_cutoff_day) || (!!start && d < start)}
+                    >
+                      <FormControl>
+                        <Button
+                          variant="outline"
+                          className={cn('h-12 pl-3 text-left font-normal', !field.value && 'text-muted-foreground')}
+                        >
+                          {field.value ? format(field.value, 'dd/MM/yyyy', { locale: ptBR }) : <span>Fim</span>}
+                          <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
+                        </Button>
+                      </FormControl>
+                    </DatePopover>
                     <FormMessage />
                   </FormItem>
                 )}

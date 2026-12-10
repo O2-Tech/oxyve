@@ -11,6 +11,8 @@ interface Options {
   /** Dias cobertos pela nota (teto = dias × limite diário). */
   days: number;
   setAmount: (value: string) => void;
+  /** Nota de marmitas já lançada em outro mês: o lançado não passa do que sobra dela. */
+  usedCents?: number;
 }
 
 /**
@@ -21,7 +23,7 @@ interface Options {
  * os dias mudam. Edição feita pela pessoa depois disso é respeitada até a nota,
  * a categoria ou os dias mudarem.
  */
-export function useFoodCapAmount({ active, dailyLimitCents, days, setAmount }: Options) {
+export function useFoodCapAmount({ active, dailyLimitCents, days, setAmount, usedCents = 0 }: Options) {
   const [noteCents, setNoteCents] = useState<number | null>(null);
   const noteRef = useRef<number | null>(null);
   // Último valor do campo conhecido pelo hook (escrito por ele ou aceito no blur).
@@ -31,8 +33,9 @@ export function useFoodCapAmount({ active, dailyLimitCents, days, setAmount }: O
 
   const capCents = Math.max(1, days || 1) * dailyLimitCents;
   const target = useCallback(
-    (note: number) => (active ? foodCapCents(note, dailyLimitCents, days) : note),
-    [active, dailyLimitCents, days],
+    (note: number) =>
+      active ? Math.min(foodCapCents(note, dailyLimitCents, days), Math.max(note - usedCents, 0)) : note,
+    [active, dailyLimitCents, days, usedCents],
   );
 
   const write = (cents: number) => {

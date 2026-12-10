@@ -8,6 +8,9 @@ export interface ExpenseReport {
   id: string;
   title: string;
   status: 'draft' | 'submitted' | 'approved' | 'rejected' | 'paid';
+  /** Período do relatório: o form avisa quando a data editada sai dele. */
+  start_date?: string | null;
+  end_date?: string | null;
 }
 
 export interface Expense {
@@ -44,6 +47,7 @@ export interface Expense {
   /** Dono da despesa — o admin vê as da empresa inteira. */
   owner?: { full_name: string | null } | null;
   receipt_hash?: string | null;
+  note_cents?: number | null;
   /** Despesa mais antiga do mesmo usuário com mesma data+valor+categoria (o banco calcula). */
   possible_duplicate_of?: string | null;
 }
@@ -63,6 +67,9 @@ export interface ExpenseInput {
   is_event?: boolean;
   distance_km?: number | null;
   food_days?: number;
+  receipt_hash?: string | null;
+  /** Valor total da nota de marmitas (o amount_cents é o lançado). */
+  note_cents?: number | null;
 }
 
 export type ExpenseTab = 'all' | 'loose' | 'open' | 'submitted' | 'approved' | 'rejected' | 'paid' | 'exceptions';
@@ -182,12 +189,12 @@ export function useExpenses(filters?: ExpenseFilters) {
 
       // Fetch reports for linked expenses
       const reportIds = [...new Set(reportItems.map(ri => ri.report_id))];
-      let reports: { id: string; title: string; status: string }[] = [];
+      let reports: { id: string; title: string; status: string; start_date: string | null; end_date: string | null }[] = [];
       
       if (reportIds.length > 0) {
         const { data: reportsData, error: reportsError } = await supabase
           .from('reports')
-          .select('id, title, status')
+          .select('id, title, status, start_date, end_date')
           .in('id', reportIds);
         
         if (reportsError) throw reportsError;
@@ -205,7 +212,9 @@ export function useExpenses(filters?: ExpenseFilters) {
         reportMap.set(r.id, { 
           id: r.id, 
           title: r.title, 
-          status: r.status as ExpenseReport['status'] 
+          status: r.status as ExpenseReport['status'],
+          start_date: r.start_date,
+          end_date: r.end_date,
         });
       });
 

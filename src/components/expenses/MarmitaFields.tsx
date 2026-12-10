@@ -14,6 +14,8 @@ interface Props {
   /** Valor total da nota (antes do teto); null enquanto não há valor. */
   noteCents: number | null;
   dailyLimitCents: number;
+  /** Quanto desta nota já foi lançado em outro mês (mesma foto). */
+  usedCents?: number;
   disabled?: boolean;
   error?: string;
 }
@@ -31,6 +33,7 @@ export function MarmitaFields({
   onDaysChange,
   noteCents,
   dailyLimitCents,
+  usedCents = 0,
   disabled,
   error,
 }: Props) {
@@ -48,7 +51,8 @@ export function MarmitaFields({
           </Label>
           <p className="text-xs text-muted-foreground">
             Uma nota só para as marmitas de vários dias. O total é dividido pelos dias trabalhados, até{' '}
-            {formatCurrency(dailyLimitCents)}/dia.
+            {formatCurrency(dailyLimitCents)}/dia. Se a nota vale para dois meses, lance aqui só os dias deste
+            mês e, no mês seguinte, a mesma foto com os dias que faltam.
           </p>
         </div>
         <Switch
@@ -78,6 +82,12 @@ export function MarmitaFields({
             data-testid={`${id}-days`}
           />
           {error && <p className="text-xs text-destructive">{error}</p>}
+          {usedCents > 0 && noteCents != null && (
+            <p className="text-xs text-[hsl(var(--status-event))]" data-testid={`${id}-used`}>
+              Esta nota já foi usada em {formatCurrency(usedCents)} em outro mês. Neste mês dá para lançar até{' '}
+              {formatCurrency(Math.max(noteCents - usedCents, 0))}.
+            </p>
+          )}
           {preview && (
             <p className={over ? READ_WARN_TEXT : 'text-xs text-muted-foreground'} data-testid={`${id}-note`}>
               Vai nas observações: {preview}

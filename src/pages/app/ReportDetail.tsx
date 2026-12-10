@@ -34,9 +34,11 @@ import {
   ArrowLeft, Send, CheckCircle2, XCircle, Trash2, Receipt, Wallet,
   MessageSquare, Clock, AlertTriangle, Loader2, Paperclip,
   ListChecks, ThumbsUp, ThumbsDown, MoreHorizontal, Download, FileSpreadsheet, FileText, History,
-  Undo2, Info, Copy, CalendarX, Plus, Images,
+  Undo2, Info, Copy, CalendarX, Plus, Images, Pencil,
 } from 'lucide-react';
 import { QuickExpenseSheet } from '@/components/expenses/QuickExpenseSheet';
+import { ExpenseFormDialog } from '@/components/expenses/ExpenseFormDialog';
+import { useExpense } from '@/hooks/useExpenses';
 import { AddExpensesToReportDialog } from '@/components/reports/AddExpensesToReportDialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Separator } from '@/components/ui/separator';
@@ -146,6 +148,16 @@ export default function ReportDetail() {
   const { user, isManager, isAdmin } = useAuth();
 
   const { data: report, isLoading, isError, refetch } = useReport(id!);
+  const [editId, setEditId] = useState<string | null>(null);
+  // Editar um lançamento sem sair do relatório: o form mostra de qual mês ele é.
+  const { data: editData } = useExpense(editId ?? '');
+  const editExpense = useMemo(
+    () =>
+      editData && report
+        ? { ...editData, report: { id: report.id, title: report.title, status: report.status, start_date: report.start_date, end_date: report.end_date } }
+        : null,
+    [editData, report],
+  );
   const submitReport = useSubmitReportRpc();
   const approveReport = useApproveReportRpc();
   const markAsPaid = useMarkReportPaidRpc();
@@ -781,6 +793,17 @@ export default function ReportDetail() {
                             <Button
                               variant="ghost"
                               size="icon"
+                              className="h-11 w-11"
+                              onClick={() => setEditId(row.e.id)}
+                              aria-label="Editar lançamento"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {canEdit && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
                               className="h-11 w-11 text-destructive"
                               onClick={() => setRemoveTarget(row.e)}
                               aria-label="Remover do relatório"
@@ -929,6 +952,16 @@ export default function ReportDetail() {
                                   <Button
                                     variant="ghost"
                                     size="icon"
+                                    className="h-8 w-8"
+                                    onClick={() => setEditId(row.e.id)}
+                                    aria-label="Editar lançamento"
+                                    title="Editar lançamento"
+                                  >
+                                    <Pencil className="h-4 w-4" />
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
                                     className="h-8 w-8 text-destructive"
                                     onClick={() => setRemoveTarget(row.e)}
                                     aria-label="Remover do relatório"
@@ -1072,6 +1105,14 @@ export default function ReportDetail() {
 
       {/* Remover item — só desvincula; a despesa segue existindo. */}
       {canEdit && <QuickExpenseSheet open={isPhotosOpen} onOpenChange={setIsPhotosOpen} />}
+
+      {canEdit && (
+        <ExpenseFormDialog
+          open={!!editId && !!editExpense}
+          onOpenChange={(open) => !open && setEditId(null)}
+          expense={editExpense}
+        />
+      )}
 
       {canEdit && id && (
         <AddExpensesToReportDialog
